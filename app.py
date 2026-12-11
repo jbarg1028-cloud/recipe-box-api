@@ -70,6 +70,28 @@ def get_recipe(recipe_id):
 
 @app.post("/recipes")
 def create_recipe():
+    #1. Read the Authorization header (or "" if it's missing)
+    auth_header = request.headers.get("Authorization", "")
+
+    #2. Check if its starts with "Bearer "
+    if not auth_header.startswith("Bearer "):
+        return jsonify({"error": "missing or invalid token"}), 401
+
+    #3. Pull out the token part (everything after "Bearer ")
+    token = auth_header[len("Bearer "):].strip()
+
+    #4. Verify the JWT with jwt.decode
+    try:
+        decoded = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+    except jwt.ExpiredSignatureError:
+        return jsonify({"error": "token expired"}), 401
+    except jwt.InvalidTokenError:
+        return jsonify({"error": "invalid token"}), 401
+
+    # If we get here, token is valid
+    user_id = decoded.get("sub")
+
+
     data = request.get_json(silent=True)
     if not data or not data.get("title") or not data.get("ingredients"):
         return jsonify({"error": "title and ingredients are required"}), 400
@@ -96,6 +118,27 @@ def create_recipe():
 
 @app.patch("/recipes/<int:recipe_id>")
 def update_recipe(recipe_id):
+    #1. Read the Authorization header (or "" if it's missing)
+    auth_header = request.headers.get("Authorization", "")
+    
+    #2. Check if its starts with "Bearer "
+    if not auth_header.startswith("Bearer "):
+        return jsonify({"error": "missing or invalid token"}), 401
+    
+    #3. Pull out the token part (everything after "Bearer ")
+    token = auth_header[len("Bearer "):].strip()
+    
+    #4. Verify the JWT with jwt.decode
+    try:
+        decoded = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+    except jwt.ExpiredSignatureError:
+        return jsonify({"error": "token expired"}), 401
+    except jwt.InvalidTokenError:
+        return jsonify({"error": "invalid token"}), 401
+    
+    # If we get here, token is valid
+    user_id = decoded.get("sub")
+    
     data = request.get_json(silent=True)
     if not data:
         return jsonify({"error": "a JSON body is required"}), 400
@@ -128,6 +171,28 @@ def update_recipe(recipe_id):
 
 @app.delete("/recipes/<int:recipe_id>")
 def delete_recipe(recipe_id):
+    #1. Read the Authorization header (or "" if it's missing)
+    auth_header = request.headers.get("Authorization", "")
+        
+    #2. Check if its starts with "Bearer "
+    if not auth_header.startswith("Bearer "):
+        return jsonify({"error": "missing or invalid token"}), 401
+        
+    #3. Pull out the token part (everything after "Bearer ")
+    token = auth_header[len("Bearer "):].strip()
+        
+    #4. Verify the JWT with jwt.decode
+    try:
+        decoded = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+    except jwt.ExpiredSignatureError:
+        return jsonify({"error": "token expired"}), 401
+    except jwt.InvalidTokenError:
+        return jsonify({"error": "invalid token"}), 401
+        
+    # If we get here, token is valid
+    user_id = decoded.get("sub")
+    
+
     db = get_db()
     cur = db.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
     db.commit()
@@ -194,7 +259,7 @@ def login():
     # Success: user is authenticated, now issue a signed JWT
     payload = {
         "sub": str(user["id"]), # subject must be a string
-        "exp": datetime.utcnow() + timedelta(hours=1),
+        "exp": datetime.utcnow() + timedelta(minutes=5),
     }
 
     token = jwt.encode(payload, JWT_SECRET, algorithm="HS256")

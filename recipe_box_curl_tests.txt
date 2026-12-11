@@ -1,0 +1,337 @@
+# BE104 | Recipe Box API - curl test reference
+# Extracted from 51 curl invocations in terminal history.
+# Copy individual commands into the VS Code terminal (zsh/bash).
+# Start your Flask server first. Use 127.0.0.1:5000.
+# Status codes below are historical observations, not guaranteed current results.
+# Existing users, recipe IDs, and the current implementation affect results.
+# PATCH/DELETE change data. Use a disposable local test database.
+# Before bearer tests, log in as jamie1, copy the returned JWT, and run:
+# TOKEN='paste_your_fresh_token_here'
+# For expiration tests, keep the same token and repeat after its configured expiry.
+# Actual JWTs removed; test passwords retained. Do not commit real credentials.
+# Original malformed commands are annotated; accidental shell formatting is cleaned.
+# Exact repeated commands are consolidated; distinct JSON formatting is retained.
+
+#USE THIS WHEN I DON'T USE THE AUTO STORE LOG IN COMMAND
+TOKEN='paste_your_actual_token_here'
+
+# ============================================================
+# SECTION 00 - QUICK LOGIN & AUTOMATIC JWT TOKEN STORAGE
+# ============================================================
+
+# Log in and automatically store the JWT in the TOKEN variable.
+# Run this before testing any authenticated endpoints.
+# Run again whenever the token expires.
+
+TOKEN=$(curl -s -X POST http://127.0.0.1:5000/login \
+  -H "Content-Type: application/json" \
+  -d '{"username": "jamie1", "password": "secret123"}' \
+  | python3 -c 'import sys,json; print(json.load(sys.stdin)["token"])')
+
+# Verify that a token was successfully stored.
+echo $TOKEN
+
+# Clear the stored token if needed.
+unset TOKEN
+
+
+# ====================================================================
+# 01 - ORIGINAL RECIPE SECURITY BASELINE
+# ====================================================================
+
+# List recipes; also used after deletion
+# Observed: 200 OK | History entries: 1, 7
+curl -i http://127.0.0.1:5000/recipes
+
+# Get recipe 2; also used after update
+# Observed: 200 OK | History entries: 2, 5
+curl -i http://127.0.0.1:5000/recipes/2
+
+# Unsupported PUT method
+# Observed: 405 METHOD NOT ALLOWED | History entries: 3
+curl -i -X PUT http://127.0.0.1:5000/recipes/2 \
+  -H "Content-Type: application/json" \
+  -d '{
+    "title": "Overnight oats (hacked)",
+    "ingredients": "rolled oats, milk, yogurt, chia seeds, honey",
+    "instructions": "Stir everything together and refrigerate overnight.",
+    "is_public": true
+    }'
+
+# Unauthenticated update before protection was added
+# Observed: 200 OK | History entries: 4
+curl -i -X PATCH http://127.0.0.1:5000/recipes/2 \
+  -H "Content-Type: application/json" \
+  -d '{
+    "title": "Overnight oats (hacked)",
+    "ingredients": "rolled oats, milk, yogurt, chia seeds, honey",
+    "instructions": "Stir everything together and refrigerate overnight.",
+    "is_public": true
+    }'
+
+# Unauthenticated deletion before protection was added
+# Observed: 204 NO CONTENT | History entries: 6
+curl -i -X DELETE http://127.0.0.1:5000/recipes/2
+
+
+# ====================================================================
+# 02 - REGISTRATION: SUCCESS AND DUPLICATES
+# ====================================================================
+
+# Register test; initially unimplemented, later successful
+# Observed: 501 NOT IMPLEMENTED; 201 CREATED | History entries: 10, 12, 13, 14
+curl -i -X POST http://127.0.0.1:5000/register \
+  -H "Content-Type: application/json" \
+  -d '{"username":"test","email":"test@example.com","password":"secret"}'
+
+# Create dup account before duplicate test
+# Observed: 201 CREATED | History entries: 16
+curl -i -X POST http://127.0.0.1:5000/register \
+  -H "Content-Type: application/json" \
+  -d '{"username":"dup","email":"dup@example.com","password":"secret"}'
+
+# Duplicate username with different email
+# Observed: 409 CONFLICT | History entries: 17
+curl -i -X POST http://127.0.0.1:5000/register \
+  -H "Content-Type: application/json" \
+  -d '{"username":"dup","email":"dup2@example.com","password":"secret"}'
+
+# Register jamie1; repeat to test duplicate
+# Observed: 201 CREATED; 409 CONFLICT | History entries: 22, 23, 24
+curl -i -X POST http://127.0.0.1:5000/register \
+  -H "Content-Type: application/json" \
+  -d '{"username": "jamie1", "email": "jamie1@example.com", "password": "secret123"}'
+
+# Register testuser1
+# Observed: 201 CREATED | History entries: 29
+curl -i -X POST http://127.0.0.1:5000/register \
+  -H "Content-Type: application/json" \
+  -d '{"username": "testuser1", "email": "test1@example.com", "password": "notarealpassword123"}'
+
+# Duplicate username and email with different password
+# Observed: 409 CONFLICT | History entries: 30
+curl -i -X POST http://127.0.0.1:5000/register \
+  -H "Content-Type: application/json" \
+  -d '{"username": "testuser1", "email": "test1@example.com", "password": "anotherpassword"}'
+
+
+# ====================================================================
+# 03 - REGISTRATION: MISSING FIELDS
+# ====================================================================
+
+# Missing password
+# Observed: 400 BAD REQUEST | History entries: 11
+curl -i -X POST http://127.0.0.1:5000/register \
+  -H "Content-Type: application/json" \
+  -d '{"username":"test","email":"test@example.com"}'
+
+# Missing password (alternate user)
+# Observed: 400 BAD REQUEST | History entries: 15
+curl -i -X POST http://127.0.0.1:5000/register \
+  -H "Content-Type: application/json" \
+  -d '{"username":"one","email":"one@example.com"}'
+
+# Missing email and password
+# Observed: 400 BAD REQUEST | History entries: 25
+curl -i -X POST http://127.0.0.1:5000/register \
+  -H "Content-Type: application/json" \
+  -d '{"username": "jamie2"}'
+
+# Missing email and password (alternate user)
+# Observed: 400 BAD REQUEST | History entries: 34
+curl -i -X POST http://127.0.0.1:5000/register \
+  -H "Content-Type: application/json" \
+  -d '{"username": "incomplete_user"}'
+
+
+# ====================================================================
+# 04 - LOGIN: SUCCESS AND JWT ISSUANCE
+# ====================================================================
+
+# Valid test credentials
+# Observed: 200 OK | History entries: 19
+curl -i -X POST http://127.0.0.1:5000/login \
+  -H "Content-Type: application/json" \
+  -d '{"username": "test", "password": "secret"}'
+
+# Valid jamie1 credentials; later returns JWT
+# Observed: 200 OK | History entries: 26, 38, 47
+curl -i -X POST http://127.0.0.1:5000/login \
+  -H "Content-Type: application/json" \
+  -d '{"username": "jamie1", "password": "secret123"}'
+
+# Valid testuser1 credentials
+# Observed: 200 OK | History entries: 31
+curl -i -X POST http://127.0.0.1:5000/login \
+  -H "Content-Type: application/json" \
+  -d '{"username": "testuser1", "password": "notarealpassword123"}'
+
+# Valid jamie1 credentials (multiline JSON); returns JWT
+# Observed: 200 OK | History entries: 35
+curl -i -X POST http://127.0.0.1:5000/login \
+  -H "Content-Type: application/json" \
+  -d '{
+    "username": "jamie1",
+    "password": "secret123"
+    }'
+
+
+# ====================================================================
+# 05 - LOGIN: FAILURE CASES
+# ====================================================================
+
+# Wrong password
+# Observed: 401 UNAUTHORIZED | History entries: 20
+curl -i -X POST http://127.0.0.1:5000/login \
+  -H "Content-Type: application/json" \
+  -d '{"username": "test", "password": "wrong"}'
+
+# Unknown username
+# Observed: 401 UNAUTHORIZED | History entries: 21
+curl -i -X POST http://127.0.0.1:5000/login \
+  -H "Content-Type: application/json" \
+  -d '{"username": "nosuchuser", "password": "secret"}'
+
+# Wrong jamie1 password
+# Observed: 401 UNAUTHORIZED | History entries: 27
+curl -i -X POST http://127.0.0.1:5000/login \
+  -H "Content-Type: application/json" \
+  -d '{"username": "jamie1", "password": "totallywrong"}'
+
+# Missing password
+# Observed: 401 UNAUTHORIZED | History entries: 28
+curl -i -X POST http://127.0.0.1:5000/login \
+  -H "Content-Type: application/json" \
+  -d '{"username": "jamie1"}'
+
+# Wrong testuser1 password
+# Observed: 401 UNAUTHORIZED | History entries: 32
+curl -i -X POST http://127.0.0.1:5000/login \
+  -H "Content-Type: application/json" \
+  -d '{"username": "testuser1", "password": "wrongpassword"}'
+
+# Unknown username (alternate)
+# Observed: 401 UNAUTHORIZED | History entries: 33
+curl -i -X POST http://127.0.0.1:5000/login \
+  -H "Content-Type: application/json" \
+  -d '{"username": "no_such_user", "password": "whatever"}'
+
+# Wrong jamie1 password (multiline JSON)
+# Observed: 401 UNAUTHORIZED | History entries: 36
+curl -i -X POST http://127.0.0.1:5000/login \
+  -H "Content-Type: application/json" \
+  -d '{
+    "username": "jamie1",
+    "password": "wrongpassword"
+    }'
+
+# POST without body; original omitted line continuations, so -H and -d ran separately
+# Observed: 401 UNAUTHORIZED | History entries: 46
+curl -i -X POST http://127.0.0.1:5000/login
+
+
+# ====================================================================
+# 06 - PROTECTED RECIPE CREATION
+# ====================================================================
+
+# Create without token
+# Observed: 401 UNAUTHORIZED | History entries: 37
+curl -i -X POST http://127.0.0.1:5000/recipes \
+  -H "Content-Type: application/json" \
+  -d '{"title": "Test Recipe", "ingredients": "stuff"}'
+
+# Malformed bearer header with extra placeholder
+# Observed: 401 UNAUTHORIZED | History entries: 39
+curl -i -X POST http://127.0.0.1:5000/recipes \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer PASTE_TOKEN_HERE ${TOKEN}"\
+  -d '{"title": "Auth Recipe", "ingredients": "stuff"}'
+
+# Create with valid token
+# Observed: 201 CREATED | History entries: 40
+curl -i -X POST http://127.0.0.1:5000/recipes \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer ${TOKEN}" \
+  -d '{"title": "Auth Recipe", "ingredients": "stuff"}'
+
+# Create with tampered token
+# Observed: 401 UNAUTHORIZED | History entries: 41
+curl -i -X POST http://127.0.0.1:5000/recipes \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer ${TOKEN}x" \
+  -d '{"title": "Auth Recipe", "ingredients": "stuff"}'
+
+
+# ====================================================================
+# 07 - PROTECTED RECIPE UPDATE
+# ====================================================================
+
+# Update without token
+# Observed: 401 UNAUTHORIZED | History entries: 42
+curl -i -X PATCH http://127.0.0.1:5000/recipes/4 \
+  -H "Content-Type: application/json" \
+  -d '{"title": "Updated Title"}'
+
+# Update with valid token
+# Observed: 200 OK | History entries: 43
+curl -i -X PATCH http://127.0.0.1:5000/recipes/4 \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer ${TOKEN}" \
+  -d '{"title": "Updated Title"}'
+
+
+# ====================================================================
+# 08 - PROTECTED RECIPE DELETION
+# ====================================================================
+
+# Delete without token
+# Observed: 401 UNAUTHORIZED | History entries: 44
+curl -i -X DELETE http://127.0.0.1:5000/recipes/4
+
+# Delete with valid token
+# Observed: 204 NO CONTENT | History entries: 45
+curl -i -X DELETE http://127.0.0.1:5000/recipes/4 \
+  -H "Authorization: Bearer ${TOKEN}"
+
+
+# ====================================================================
+# 09 - INVALID AND EXPIRED JWT TESTS
+# ====================================================================
+
+# Dummy token; original also accidentally appended a JWT to the JSON body
+# Observed: 401 UNAUTHORIZED | History entries: 48
+curl -i -X POST http://127.0.0.1:5000/recipes \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer DUMMYTOKEN" \
+  -d '{"title": "Short Exp Test", "ingredients": "stuff"}'
+
+# Token with extra character; original also had trailing whitespace after continuation
+# Observed: 401 UNAUTHORIZED | History entries: 49
+curl -i -X POST http://127.0.0.1:5000/recipes \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer ${TOKEN}N" \
+  -d '{"title": "Short Exp Test", "ingredients": "stuff"}'
+
+# Create with valid token, then repeat after expiration (401 token expired)
+# Observed: 201 CREATED; 401 UNAUTHORIZED | History entries: 50, 51
+curl -i -X POST http://127.0.0.1:5000/recipes \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer ${TOKEN}" \
+  -d '{"title": "Short Exp Test", "ingredients": "stuff"}'
+
+
+# ====================================================================
+# 10 - LOCALHOST TROUBLESHOOTING
+# ====================================================================
+
+# Registration sent to localhost; AirTunes responded
+# Observed: 403 Forbidden | History entries: 8, 9
+curl -i -X POST http://localhost:5000/register \
+  -H "Content-Type: application/json" \
+  -d '{"username":"test","email":"test@example.com","password":"secret"}'
+
+# Login sent to localhost; AirTunes responded
+# Observed: 403 Forbidden | History entries: 18
+curl -i -X POST http://localhost:5000/login \
+  -H "Content-Type: application/json" \
+  -d '{"username": "test", "password": "secret"}'
