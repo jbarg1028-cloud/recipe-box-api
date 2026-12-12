@@ -34,6 +34,81 @@ echo $TOKEN
 # Clear the stored token if needed.
 unset TOKEN
 
+# ============================================================
+# JWT TOKEN CHEAT SHEET
+# ============================================================
+#
+# echo $TOKEN
+#   Displays the currently stored JWT token.
+#
+# unset TOKEN
+#   Clears the stored token from the terminal.
+#
+# ${TOKEN}
+#   Inserts the stored JWT into a curl command.
+#
+# ${TOKEN}X
+#   Deliberately corrupts the JWT to test invalid tokens.
+#   Does NOT change the original stored token.
+#
+# -H "Authorization: Bearer ${TOKEN}"
+#   Sends a valid token with an authenticated request,
+#   provided the stored token has not expired.
+#
+# -H "Authorization: Bearer ${TOKEN}X"
+#   Sends a tampered token (Expected: 401 Unauthorized).
+#
+# -H "Authorization: Bearer DUMMYTOKEN"
+#   Sends a fake token (Expected: 401 Unauthorized).
+#
+# No Authorization header
+#   Tests a request without authentication.
+#   (Expected: 401 Unauthorized on protected endpoints).
+#
+# Rerun the automatic login command in Section 00
+#   Obtains and stores a fresh JWT when the old one expires.
+#
+# ============================================================
+# QUICK HTTP STATUS CODE REFERENCE
+# ============================================================
+#
+# 200 OK                 - Successful request
+# 201 CREATED            - Resource successfully created
+# 204 NO CONTENT         - Successful request with no body
+# 400 BAD REQUEST        - Missing or invalid request data
+# 401 UNAUTHORIZED       - Missing, invalid, or expired credentials
+# 403 FORBIDDEN          - Permission denied
+# 404 NOT FOUND          - Resource does not exist
+# 405 METHOD NOT ALLOWED - Unsupported HTTP method
+# 409 CONFLICT           - Duplicate or conflicting resource
+# 500 INTERNAL ERROR     - Unexpected server-side error
+# 501 NOT IMPLEMENTED    - Requested functionality not implemented
+#
+# ============================================================
+# DAILY API TESTING WORKFLOW
+# ============================================================
+#
+# 1. Start the Flask server.
+# 2. Open a separate terminal for testing.
+# 3. Run the automatic login command in Section 00.
+# 4. Verify the token is stored using echo $TOKEN.
+# 5. Run the desired curl test commands.
+# 6. Compare actual HTTP responses with expected responses.
+# 7. Rerun automatic login whenever the token expires.
+#
+# IMPORTANT REMINDERS:
+#
+# - Use the same terminal session where TOKEN was stored.
+# - Use double quotes around Authorization headers.
+# - Use 127.0.0.1 instead of localhost to avoid the Mac
+#   AirPlay/AirTunes port 5000 conflict encountered earlier.
+# - Update recipe IDs to match existing database records.
+# - Be careful when running PATCH and DELETE commands.
+# - Existing users may cause registration tests to return 409.
+# - Never commit real passwords or JWT tokens to GitHub.
+# - Test credentials should only be used for local development.
+#
+# ============================================================
 
 # ====================================================================
 # 01 - ORIGINAL RECIPE SECURITY BASELINE
@@ -335,3 +410,66 @@ curl -i -X POST http://localhost:5000/register \
 curl -i -X POST http://localhost:5000/login \
   -H "Content-Type: application/json" \
   -d '{"username": "test", "password": "secret"}'
+
+# =====================================================================
+# 11 - CURLS RUN AFTER A FRESH EMPTY DATABASE WAS CREATED ON 12/11/2026
+# =====================================================================
+
+# REGISTER USER AGAIN
+curl -X POST http://127.0.0.1:5000/register \
+  -H "Content-Type: application/json" \
+  -d '{"username": "jamie1", "email": "jamie@example.com", "password": "secret123"}'
+
+# RUN LOGIN+TOKEN COMMAND
+TOKEN=$(curl -s -X POST http://127.0.0.1:5000/login \
+  -H "Content-Type: application/json" \
+  -d '{"username": "jamie1", "password": "secret123"}' \
+  | python3 -c 'import sys,json; print(json.load(sys.stdin)["token"])')
+
+echo $TOKEN
+
+#POST RECEIPT WITH USER_ID ADDED TO THE TABLE
+curl -X POST http://127.0.0.1:5000/recipes \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"title": "Jamies Pasta", "ingredients": "pasta, sauce", "instructions": "boil", "is_public": true}'
+
+#UPDATE RECIPE WITH AUTHORIZED USER 
+curl -X PATCH http://127.0.0.1:5000/recipes/1 \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"instructions": "updated instructions"}'
+
+#DELETE RECIPE WITH AUTHORIZED USER
+curl -i -X DELETE http://127.0.0.1:5000/recipes/1 \
+  -H "Authorization: Bearer $TOKEN"
+
+#CREATING A SECOND USER
+curl -X POST http://127.0.0.1:5000/register \
+  -H "Content-Type: application/json" \
+  -d '{"username": "jamie2", "email": "jamie2@example.com", "password": "secret123"}'
+
+#LOGIN AS SECOND USER
+TOKEN2=$(curl -s -X POST http://127.0.0.1:5000/login \
+  -H "Content-Type: application/json" \
+  -d '{"username": "jamie2", "password": "secret123"}' \
+  | python3 -c 'import sys,json; print(json.load(sys.stdin)["token"])')
+
+echo $TOKEN2
+
+#CREATE ANOTHER RECIPE AS JAMIE1 (FIRST USER CREATED)
+curl -X POST http://127.0.0.1:5000/recipes \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"title": "Owner Recipe", "ingredients": "stuff", "instructions": "do it", "is_public": true}'
+
+#TRY TO PATCH RECIPE CREATED BY JAMIE1 AS JAMIE2
+curl -i -X PATCH http://127.0.0.1:5000/recipes/1 \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN2" \
+  -d '{"instructions": "hacked by user2"}'
+ 
+ #TRY TO DELETE RECIPE CREATED BY JAMIE1 AS JAMIE2
+ curl -i -X DELETE http://127.0.0.1:5000/recipes/<ID_FROM_ABOVE> \
+  -H "Authorization: Bearer $TOKEN2"
+
