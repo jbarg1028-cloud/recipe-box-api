@@ -22,11 +22,22 @@ app = Flask(__name__)
 load_dotenv()
 JWT_SECRET = os.getenv("JWT_SECRET")
 
+def migrate_db(db):
+    try:
+        db.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'")
+        db.commit()
+    except sqlite3.OperationalError as e:
+        # If the column already exists, ignore; otherwise, re-raise
+        if "duplicate column name: role" not in str(e) and "duplicate column name role" not in str(e):
+            raise
+
+
 def get_db():
     if "db" not in g:
         g.db = sqlite3.connect(DATABASE)
         g.db.row_factory = sqlite3.Row
         g.db.execute("PRAGMA foreign_keys = ON")
+        migrate_db(g.db)
     return g.db
 
 
@@ -132,9 +143,10 @@ def update_recipe(recipe_id):
     except jwt.InvalidTokenError:
         return jsonify({"error": "invalid token"}), 401
 
-    user_id = decoded.get("sub")
+    user_id = int(decoded.get("sub"))
+    role = decoded.get("role", "user")  # default just in case
 
-    # 2. Load recipe and enforce ownership
+    # 2. Load recipe and enforce ownership OR admin
     db = get_db()
     row = db.execute(
         "SELECT * FROM recipes WHERE id = ?", (recipe_id,)
@@ -142,8 +154,11 @@ def update_recipe(recipe_id):
     if row is None:
         return jsonify({"error": "recipe not found"}), 404
 
-    if row["owner_id"] != int(user_id):
-        return jsonify({"error": "forbidden: you do not own this recipe"}), 403
+    is_owner = row["owner_id"] == user_id
+    is_admin = role == "admin"
+
+    if not (is_owner or is_admin):
+        return jsonify({"error": "forbidden: you cannot modify this recipe"}), 403
 
     # 3. Validate body and build update
     data = request.get_json(silent=True)
@@ -180,8 +195,9 @@ def update_recipe(recipe_id):
 
 
 @app.delete("/recipes/<int:recipe_id>")
+@app.delete("/recipes/<int:recipe_id>")
 def delete_recipe(recipe_id):
-    # 1. Auth
+    # 1. Auth (same as before)
     auth_header = request.headers.get("Authorization", "")
     if not auth_header.startswith("Bearer "):
         return jsonify({"error": "missing or invalid token"}), 401
@@ -194,9 +210,10 @@ def delete_recipe(recipe_id):
     except jwt.InvalidTokenError:
         return jsonify({"error": "invalid token"}), 401
 
-    user_id = decoded.get("sub")
+    user_id = int(decoded.get("sub"))
+    role = decoded.get("role", "user")
 
-    # 2. Load recipe and enforce ownership
+    # 2. Load recipe and enforce ownership OR admin
     db = get_db()
     row = db.execute(
         "SELECT * FROM recipes WHERE id = ?", (recipe_id,)
@@ -204,8 +221,11 @@ def delete_recipe(recipe_id):
     if row is None:
         return jsonify({"error": "recipe not found"}), 404
 
-    if row["owner_id"] != int(user_id):
-        return jsonify({"error": "forbidden: you do not own this recipe"}), 403
+    is_owner = row["owner_id"] == user_id
+    is_admin = role == "admin"
+
+    if not (is_owner or is_admin):
+        return jsonify({"error": "forbidden: you cannot delete this recipe"}), 403
 
     # 3. Perform delete
     db.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
@@ -260,7 +280,7 @@ def login():
 
     db = get_db()
     user = db.execute(
-        "SELECT id, username, password_hash FROM users WHERE username = ?",
+        "SELECT id, username, password_hash, role FROM users WHERE username = ?",
             (username,),
     ).fetchone()
 
@@ -270,8 +290,9 @@ def login():
 
     # Success: user is authenticated, now issue a signed JWT
     payload = {
-        "sub": str(user["id"]), # subject must be a string
-        "exp": datetime.utcnow() + timedelta(minutes=5),
+    "sub": str(user["id"]),  # subject must be a string
+    "role": user["role"],    # carry role into the token
+    "exp": datetime.utcnow() + timedelta(minutes=5),
     }
 
     token = jwt.encode(payload, JWT_SECRET, algorithm="HS256")

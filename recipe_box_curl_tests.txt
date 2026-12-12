@@ -428,7 +428,7 @@ TOKEN=$(curl -s -X POST http://127.0.0.1:5000/login \
 
 echo $TOKEN
 
-#POST RECEIPT WITH USER_ID ADDED TO THE TABLE
+#POST RECIPE WITH USER_ID ADDED TO THE TABLE
 curl -X POST http://127.0.0.1:5000/recipes \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $TOKEN" \
