@@ -682,7 +682,7 @@ curl -i -X PATCH http://127.0.0.1:5000/recipes/4 \
   -H "Content-Type: application/json" \
   -d '{"title": "No token test after refactor"}'
 
-# PATCH - regular user on a recipe they don't own
+# PATCH - regular user on a recipe they don't own - should be 403
 curl -i -X PATCH http://127.0.0.1:5000/recipes/3 \
   -H "Authorization: Bearer $TOKEN_USER" \
   -H "Content-Type: application/json" \
@@ -705,3 +705,49 @@ curl -i -X DELETE http://127.0.0.1:5000/recipes/3 \
 curl -i -X DELETE http://127.0.0.1:5000/recipes/SOME_ID \
   -H "Authorization: Bearer $TOKEN_ADMIN"
 
+====================================================================
+# 18 - FINAL SECURITY TESTING FOR THE API
+# ====================================================================
+
+# PATCH with no token - should be 401
+curl -i -X PATCH http://127.0.0.1:5000/recipes/4 \
+  -H "Content-Type: application/json" \
+  -d '{
+    "title": "anonymous-edit-attempt",
+    "ingredients": "x",
+    "instructions": "y",
+    "is_public": true
+  }'
+
+# PATCH as regular user, not the owner - should be 403
+curl -i -X PATCH http://127.0.0.1:5000/recipes/4 \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN_USER" \
+  -d '{
+    "title": "non-owner-edit-attempt",
+    "ingredients": "zzz",
+    "instructions": "zzz",
+    "is_public": true
+  }'
+
+# PATCH as admin owner - should be 200
+curl -i -X PATCH http://127.0.0.1:5000/recipes/4 \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN_ADMIN" \
+  -d '{
+    "title": "owner-or-admin-success",
+    "ingredients": "ok-ingred",
+    "instructions": "ok-instr",
+    "is_public": true
+  }'
+
+# DELETE - no token - should be 401
+curl -i -X DELETE http://127.0.0.1:5000/recipes/4
+
+# DELETE - regular user non owner - should be 403
+curl -i -X DELETE http://127.0.0.1:5000/recipes/4 \
+  -H "Authorization: Bearer $TOKEN_USER"
+
+# DELETE - admin - should be 204
+curl -i -X DELETE http://127.0.0.1:5000/recipes/4 \
+  -H "Authorization: Bearer $TOKEN_ADMIN"
