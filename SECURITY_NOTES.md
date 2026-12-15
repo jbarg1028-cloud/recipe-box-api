@@ -316,9 +316,8 @@ curl -i -X POST http://127.0.0.1:5000/recipes \
 **Check:** Consistency of authentication/authorization across protected routes  
 
 **Findings:**
-- `PATCH /recipes/<id>` and `DELETE /recipes/<id>` both use the shared `@token_required` decorator and `load_recipe_and_require_owner_or_admin`, so token verification and owner/admin checks are fully centralized for update/delete.
-- `POST /recipes` is protected (it validates the `Authorization` header and JWT, and uses `owner_id` when creating recipes), but it implements token parsing/verification inline instead of reusing `@token_required`.
+- `POST /recipes`, `PATCH /recipes/<id>`, and `DELETE /recipes/<id>` all use the shared `@token_required` decorator.
+- `PATCH /recipes/<id>` and `DELETE /recipes/<id>` also use `load_recipe_and_require_owner_or_admin` for owner/admin checks on existing recipes.
 
 **Result:**  
-Protected update/delete routes are fully centralized through shared middleware and helpers.  
-The create route is correctly protected, but its token-handling logic is duplicated rather than using `@token_required`.
+Protected create/update/delete routes are now fully centralized through shared middleware and helpers (no duplicated token-handling logic).
