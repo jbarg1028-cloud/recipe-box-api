@@ -8,19 +8,17 @@ That is the point: you will add both, lesson by lesson, in Units 2 and 3.
 import sqlite3
 import os
 import jwt
+from datetime import datetime, timedelta
+from functools import wraps
 
 from flask import Flask, g, jsonify, request
-from security import hash_password, check_password_hash
 from dotenv import load_dotenv
-from datetime import datetime, timedelta
+from security import hash_password, check_password_hash
 
 
 DATABASE = "recipes.db"
 
 app = Flask(__name__)
-
-from functools import wraps
-from flask import g
 
 def token_required(fn):
     @wraps(fn)
@@ -99,12 +97,41 @@ def list_recipes():
 
 @app.get("/recipes/<int:recipe_id>")
 def get_recipe(recipe_id):
-    row = get_db().execute(
+    db = get_db()
+    row = db.execute(
         "SELECT * FROM recipes WHERE id = ?", (recipe_id,)
     ).fetchone()
+
     if row is None:
         return jsonify({"error": "recipe not found"}), 404
-    return jsonify(recipe_to_dict(row))
+
+    # If recipe is public, anyone can see it (no auth needed)
+    if row["is_public"]:
+        return jsonify(recipe_to_dict(row))
+
+    # Recipe is private: require auth and enforce owner/admin
+    auth_header = request.headers.get("Authorization", "")
+    if not auth_header.startswith("Bearer "):
+        # Don't reveal that the recipe exists
+        return jsonify({"error": "recipe not found"}), 404
+
+    token = auth_header[len("Bearer "):].strip()
+    try:
+        decoded = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+    except jwt.ExpiredSignatureError:
+        return jsonify({"error": "token expired"}), 401
+    except jwt.InvalidTokenError:
+        return jsonify({"error": "invalid token"}), 401
+
+    user_id = int(decoded.get("sub"))
+    role = decoded.get("role", "user")
+
+    # Owner or admin can view private recipe
+    if role == "admin" or row["user_id"] == user_id:
+        return jsonify(recipe_to_dict(row))
+
+    # Non-owner, non-admin: act like it doesn't exist
+    return jsonify({"error": "recipe not found"}), 404
 
 
 @app.post("/recipes")
@@ -300,9 +327,9 @@ def login():
 
     # Success: user is authenticated, now issue a signed JWT
     payload = {
-    "sub": str(user["id"]),  # subject must be a string
-    "role": user["role"],    # carry role into the token
-    "exp": datetime.utcnow() + timedelta(minutes=5),
+        "sub": str(user["id"]),  # subject must be a string
+        "role": user["role"],    # carry role into the token
+        "exp": datetime.utcnow() + timedelta(minutes=5),
     }
 
     token = jwt.encode(payload, JWT_SECRET, algorithm="HS256")
